@@ -34,6 +34,7 @@
   #table .bad { color: #e0514a; font-weight: 700; }
   #notes { font-size: 14px; line-height: 1.4; color: #bbb; overflow-wrap: anywhere; }
   #notes b { color: #e8e8e8; }
+  #notes b.bad { color: #e0514a; }
   #log { flex: 1; overflow: hidden; font: 14px ui-monospace, Menlo, monospace; color: #bbb; white-space: pre-wrap; }
 </style>
 </head>
@@ -107,7 +108,9 @@ function table() {
       ' | ' + pad(stats(ps.map(function (p) { return p.a - p.T; })), 6) + ' | ' + pad(stats(ps.map(function (p) { return p.b - (p.T + 1); })), 6));
   });
   el.innerHTML = rows.join('\n');
-  notes.innerHTML = '<b>' + swaps + ' of ' + total + ' pairs came back in the wrong order.</b> B is timed 1 ms after A, so it ' +
+  notes.innerHTML = (total ? '<b>' + swaps + ' of ' + total + ' pairs came back in the wrong order.</b> '
+    : '<b class="bad">Nothing came back: no result.</b> The output isn\'t looped to the input (in AUM, route the output back to the input). ') +
+    'B is timed 1 ms after A, so it ' +
     'should never come back first (B&lt;A). lead: ms between sending A and its timestamp. back: pairs read back. ' +
     'Late: ms from each message\'s timestamp to the page handling it back, median/max.<br>' + navigator.userAgent;
 }
