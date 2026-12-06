@@ -156,7 +156,8 @@ go.addEventListener('click', function () {
   if (!port) { statusEl.textContent = 'Choose the output first.'; return; }
   running = true; go.textContent = 'STOP'; go.classList.add('on');
   lines = []; log('output: ' + port.name);
-  got = inSel.value ? {} : null; table();
+  got = inSel.value ? {} : null;
+  document.getElementById('table').textContent = ''; document.getElementById('notes').textContent = '';   // drawn at the end
   heardN = 0; heardEl.textContent = inSel.value ? 'Read back: nothing yet.' : 'Read back: no input chosen.';
   listen();
   var t = 0, id = 0;
