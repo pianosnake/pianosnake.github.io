@@ -16,6 +16,10 @@
   #status { padding: 10px 14px; line-height: 1.5; }
   #status { font-size: 20px; }
   #status small { display: block; font-size: 14px; color: #999; }
+  #diag { padding: 0 14px 8px; font: 13px ui-monospace, Menlo, monospace; color: #bbb; white-space: pre-wrap; }
+  #diag .bad { color: #e0514a; }
+  #alloff { margin: 0 14px 8px; align-self: flex-start; font: 700 15px -apple-system, system-ui, sans-serif; color: #e8e8e8;
+    background: #2a2d33; border: 1px solid #444; border-radius: 8px; padding: 8px 14px; }
   #kb { position: relative; flex: 1; margin: 0 8px 8px; }
   .k { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 8px 8px; }
   .w { height: 100%; background: #eee; border: 1px solid #16181c; }
@@ -26,6 +30,8 @@
 </head>
 <body>
 <div id="status">Click or tap a key to play · Awaiting MIDI input</div>
+<div id="diag"></div>
+<button id="alloff">ALL OFF / RESET COUNTS</button>
 <div id="kb"></div>
 <script>
 'use strict';
@@ -90,17 +96,68 @@ var down = {};
 kb.addEventListener('pointerdown', function (e) {
   e.preventDefault();
   var n = e.target.dataset && e.target.dataset.n; if (n == null) return;
-  down[e.pointerId] = 60 + (+n); on(60 + (+n), 100);
+  down[e.pointerId] = 60 + (+n); on(60 + (+n), 100); showDiag();
 });
-function up(e) { if (down[e.pointerId] != null) { off(down[e.pointerId]); delete down[e.pointerId]; } }
+function up(e) { if (down[e.pointerId] != null) { off(down[e.pointerId]); delete down[e.pointerId]; showDiag(); } }
 kb.addEventListener('pointerup', up); kb.addEventListener('pointercancel', up);
 
 // MIDI: every input. Port maps walked with next() (some iOS Web MIDI apps lack forEach / for..of).
-function midi(e) {
-  var d = e.data, s = d[0] & 0xf0;
-  if (s === 0x90 && d[2] > 0) { on(d[1], d[2]); lastNote = 'MIDI note ' + d[1] + ', ch ' + ((d[0] & 15) + 1); show(); }
-  else if (s === 0x80 || (s === 0x90 && d[2] === 0)) off(d[1]);
+// Diagnosis for stuck notes. Every event is split into its messages (several per event, running status, realtime
+// bytes in between are all handled), and the counts below say how they arrived:
+//   ons / offs        note-ons and note-offs (0x80 or 0x90 velocity 0) received
+//   offs w/o on       a note-off for a note that wasn't sounding (its note-on lost, late, or a duplicate off)
+//   ons while on      a note-on for a note already sounding (its note-off lost or late)
+//   packed            events carrying more than one message
+//   no status         events starting with a data byte (running status across events)
+//   held              notes sounding now: after you let go of every key it should say none
+var c, odd = [], held = {};   // held: notes on by MIDI, whether or not the sound has started
+function reset() { c = { events: 0, ons: 0, offs: 0, offNoOn: 0, onOn: 0, packed: 0, noStatus: 0 }; odd = []; }
+reset();
+var diag = document.getElementById('diag');
+function hex(d) { var o = []; for (var i = 0; i < d.length; i++) o.push((d[i] < 16 ? '0' : '') + d[i].toString(16)); return o.join(' '); }
+function showDiag() {
+  var h = Object.keys(held).length ? Object.keys(held).join(' ') : 'none';
+  var line = function (k, v, bad) { return (bad ? '<span class="bad">' : '') + k + ' ' + v + (bad ? '</span>' : ''); };
+  diag.innerHTML = 'events ' + c.events + ' · ons ' + c.ons + ' · offs ' + c.offs + ' · ' +
+    line('offs w/o on', c.offNoOn, c.offNoOn) + ' · ' + line('ons while on', c.onOn, c.onOn) + '\n' +
+    line('packed', c.packed, c.packed) + ' · ' + line('no status', c.noStatus, c.noStatus) + ' · held: ' + h +
+    (odd.length ? '\nodd events: ' + odd.join(' | ') : '');
 }
+var LEN = { 0x80: 3, 0x90: 3, 0xa0: 3, 0xb0: 3, 0xc0: 2, 0xd0: 2, 0xe0: 3 };
+var running = 0;
+function midi(e) {
+  var d = e.data, n = 0, i = 0;
+  c.events++;
+  if (d.length && d[0] < 0x80) c.noStatus++;
+  while (i < d.length) {
+    var b = d[i];
+    if (b >= 0xf8) { i++; continue; }                                   // realtime: one byte, may sit anywhere
+    if (b === 0xf0) { while (i < d.length && d[i] !== 0xf7) i++; i++; n++; running = 0; continue; }
+    if (b >= 0xf1) { i += b === 0xf2 ? 3 : (b === 0xf1 || b === 0xf3) ? 2 : 1; n++; running = 0; continue; }
+    var st = b >= 0x80 ? b : running;
+    if (!st) { i++; continue; }                                         // stray data byte
+    if (b >= 0x80) { running = b; i++; }
+    var len = LEN[st & 0xf0] - 1, a = d[i], v = d[i + 1];
+    i += len; n++;
+    var s = st & 0xf0;
+    if (s === 0x90 && v > 0) {
+      c.ons++; if (held[a]) c.onOn++; held[a] = 1;
+      on(a, v); lastNote = 'MIDI note ' + a + ', ch ' + ((st & 15) + 1); show();
+    } else if (s === 0x80 || s === 0x90) {
+      c.offs++; if (!held[a]) c.offNoOn++; delete held[a];
+      off(a);
+    }
+  }
+  if (n > 1) c.packed++;
+  if (n !== 1 || (d.length && d[0] < 0x80)) { odd.push(hex(d)); if (odd.length > 4) odd.shift(); }
+  showDiag();
+}
+document.getElementById('alloff').addEventListener('click', function () {
+  Object.keys(voices).forEach(function (k) { off(+k); });
+  Object.keys(keys).forEach(function (k) { keys[k].classList.remove('on'); });
+  held = {}; reset(); showDiag();
+});
+showDiag();
 function attach(access) {
   var it = access.inputs.values(), r; inputs = 0;
   for (r = it.next(); !r.done; r = it.next()) { r.value.onmidimessage = midi; inputs++; }
