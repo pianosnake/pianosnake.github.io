@@ -20,9 +20,9 @@
   #diag .bad { color: #e0514a; }
   #alloff { margin: 0 14px 8px; align-self: flex-start; font: 700 15px -apple-system, system-ui, sans-serif; color: #e8e8e8;
     background: #2a2d33; border: 1px solid #444; border-radius: 8px; padding: 8px 14px; }
-  #row { display: flex; gap: 8px; margin: 0 14px 8px; align-items: center; }
+  #row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 14px 8px; align-items: center; }
   #row #alloff { margin: 0; }
-  #echo { font: 15px -apple-system, system-ui, sans-serif; color: #e8e8e8; background: #2a2d33; border: 1px solid #444;
+  #echo, #insel { font: 15px -apple-system, system-ui, sans-serif; color: #e8e8e8; background: #2a2d33; border: 1px solid #444;
     border-radius: 8px; padding: 8px; max-width: 60%; }
   #kb { position: relative; flex: 1; margin: 0 8px 8px; }
   .k { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 8px 8px; }
@@ -36,6 +36,7 @@
 <div id="status">Click or tap a key to play · Awaiting MIDI input</div>
 <div id="diag"></div>
 <div id="row"><button id="alloff">ALL OFF / RESET COUNTS</button>
+<select id="insel"><option value="">All inputs</option></select>
 <select id="echo"><option value="">ECHO off</option></select></div>
 <div id="kb"></div>
 <script>
@@ -62,7 +63,7 @@ function show() {
   var a = !ctx || ctx.state !== 'running' ? 'Sound starts on your first click or tap.' :
     'Sound on' + (ctx.baseLatency ? ', base latency ' + Math.round(ctx.baseLatency * 1000) + ' ms' : '') +
     (ctx.outputLatency ? ', output ' + Math.round(ctx.outputLatency * 1000) + ' ms' : '') + '.';
-  statusEl.innerHTML = top + '<small>' + a + ' MIDI inputs: ' + inputs + ', any channel.</small>';
+  statusEl.innerHTML = top + '<small>' + a + ' Listening to ' + inputs + ' MIDI input' + (inputs === 1 ? '' : 's') + ', any channel.</small>';
 }
 
 // Web audio may only start inside a click or tap. Called from every kind of press event, since browsers differ on
@@ -187,6 +188,14 @@ function parse(e) {
   if (n > 1) c.packed++;
   if (n !== 1 || (d.length && d[0] < 0x80)) { odd.push(hex(d)); if (odd.length > 4) odd.shift(); }
 }
+function listen() {
+  inputs = 0;
+  ins.forEach(function (p, k) {
+    var on = !inSel.value || +inSel.value === k + 1;
+    p.onmidimessage = on ? midi : null; if (on) inputs++;
+  });
+  show();
+}
 document.getElementById('alloff').addEventListener('click', function () {
   Object.keys(voices).forEach(function (k) { off(+k); });
   Object.keys(keys).forEach(function (k) { keys[k].classList.remove('on'); });
@@ -203,9 +212,21 @@ function echo(st, s, a, v) {
   var o = outs[+echoSel.value - 1]; if (!o || (st & 15) === 15) return;   // never its own channel 16 (no loop)
   try { o.send([s === 0x90 ? 0x9f : 0x8f, a, v]); } catch (err) { /* port gone */ }
 }
-function attach(access) {
-  var it = access.inputs.values(), r; inputs = 0;
-  for (r = it.next(); !r.done; r = it.next()) { r.value.onmidimessage = midi; inputs++; }
+// Inputs: all of them, or the one chosen in the menu (the others get no handler).
+var inSel = document.getElementById('insel'), ins = [], access = null;
+inSel.addEventListener('change', function () { listen(); });
+function attach(acc) {
+  access = acc;
+  var it = acc.inputs.values(), r, keepIn = inSel.value ? ins[+inSel.value - 1] : null; ins = [];
+  while (inSel.options.length > 1) inSel.remove(1);
+  for (r = it.next(); !r.done; r = it.next()) {
+    ins.push(r.value);
+    var oi = document.createElement('option'); oi.value = String(ins.length); oi.textContent = 'In: ' + r.value.name;
+    inSel.appendChild(oi);
+    if (r.value === keepIn) inSel.value = oi.value;
+  }
+  if (keepIn && !inSel.value) inSel.value = '';
+  listen();
   var keep = echoSel.value ? outs[+echoSel.value - 1] : null; outs = [];
   while (echoSel.options.length > 1) echoSel.remove(1);
   it = access.outputs.values();
