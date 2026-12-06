@@ -1,0 +1,182 @@
+<!doctype html>
+<!-- MIDI input latency test (2026-12-05): in MIDIWeb's plugin inside Loopy Pro (iPhone) the arranger's chord changes
+     came late, standalone MIDIWeb was fine. This measures when MIDI reaches the page, to compare the two:
+       CLOCK: the host's MIDI clock (F8) is sent at exact times; how its arrivals bunch and wander shows how the
+              app hands MIDI to the page (a bridge that passes messages every N ms gives bunches and an N ms spread).
+       ROUND TRIP: a controller (CC 3, channel 16) sent out with no timestamp, routed back in by the host; the time
+              until it arrives is the trip out plus the trip in.
+       Every message: how long after its own timeStamp the page got it (only meaningful if the app sets timeStamp
+              when the message came in).
+     Published at https://pianosnake.com/tests/input-latency.html (temporary, linked from nowhere; to be taken down). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>MIDI Input Latency</title>
+<style>
+  html { touch-action: pan-x pan-y; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  * { -webkit-user-drag: none; box-sizing: border-box; }
+  body { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #16181c; color: #e8e8e8;
+    font: 15px -apple-system, system-ui, sans-serif; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  .wrap { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+  label { font-size: 12px; font-weight: 700; color: #aab; letter-spacing: .5px; }
+  select, button { font: inherit; margin: 0; }
+  select { background: #24272d; color: #e8e8e8; border: 1px solid #3a3e46; border-radius: 6px; padding: 6px; }
+  button { background: #2f6fd6; color: #fff; border: 0; border-radius: 6px; padding: 10px 14px; font-weight: 700; }
+  button.stop { background: #b33; }
+  .note { font-size: 13px; color: #aab; margin: 0 0 12px; line-height: 1.4; }
+  #log { font: 13px ui-monospace, Menlo, monospace; white-space: pre-wrap; background: #0e0f12; border-radius: 8px;
+    padding: 10px; min-height: 120px; -webkit-user-select: text; user-select: text; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MIDI input latency</h1>
+  <div class="row">
+    <label>OUT <select id="port"></select></label>
+    <span id="ins" class="note" style="margin:0"></span>
+  </div>
+  <p class="note">CLOCK: start the host's transport (Loopy: play) with MIDI clock sent to this plugin / app, then tap.
+    20 s. ROUND TRIP: route this page's output back to its input (Loopy: the plugin's MIDI out to its MIDI in;
+    standalone: out to a Loopy virtual port and back), then tap. 60 pings, ~20 s. Listens on every input.</p>
+  <div class="row">
+    <button id="clock" type="button">CLOCK</button>
+    <button id="trip" type="button">ROUND TRIP</button>
+    <button id="keys" type="button">KEYS</button>
+    <button id="stop" class="stop" type="button">STOP</button>
+    <button id="clear" type="button">CLEAR</button>
+  </div>
+  <p class="note">KEYS: play notes; each line shows how long after its timeStamp the page got it. Copy the log (long
+    press) and send it.</p>
+  <div id="log"></div>
+</div>
+<script>
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+document.addEventListener('dragstart', function (e) { e.preventDefault(); });
+['gesturestart', 'gesturechange', 'gestureend'].forEach(function (t) { document.addEventListener(t, function (e) { e.preventDefault(); }); });
+document.addEventListener('touchmove', function (e) { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+function log(s) { $('log').textContent += s + '\n'; }
+function portsOf(map) {           // the app's iterators only have next()
+  var out = [], it = map.values(), r = it.next();
+  while (!r.done) { out.push(r.value); r = it.next(); }
+  return out;
+}
+function stats(a) {
+  if (!a.length) return 'none';
+  var s = a.slice().sort(function (x, y) { return x - y; });
+  var q = function (p) { return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+  return 'n ' + s.length + '  min ' + s[0].toFixed(1) + '  median ' + q(0.5).toFixed(1) + '  90% ' + q(0.9).toFixed(1) +
+    '  max ' + s[s.length - 1].toFixed(1) + ' ms';
+}
+function env() {
+  log('--- ' + new Date().toISOString().slice(0, 19) + '  ' + navigator.userAgent);
+  log('secure ' + window.isSecureContext + '  visible ' + document.visibilityState);
+}
+
+var access = null, outs = [], mode = null, timer = null;
+var clockT = [], stampD = [], trip = { sent: {}, got: [], id: 0, lost: 0 };
+
+function onMsg(e) {
+  var now = performance.now(), d = e.data, ts = e.timeStamp;
+  if (ts > 0 && ts <= now + 1000) stampD.push(now - ts);
+  if (mode === 'clock' && d[0] === 0xF8) clockT.push(now);
+  if (mode === 'trip' && d[0] === 0xBF && d[1] === 3 && trip.sent[d[2]] != null) {
+    trip.got.push(now - trip.sent[d[2]]); delete trip.sent[d[2]];
+  }
+  if (mode === 'keys' && (d[0] & 0xF0) === 0x90 && d[2] > 0) {
+    log('note ' + d[1] + ' ch ' + ((d[0] & 15) + 1) + '  page got it ' + (ts > 0 ? (now - ts).toFixed(1) + ' ms after its timeStamp' : '(no timeStamp)'));
+  }
+}
+function listen() {
+  var ins = portsOf(access.inputs);
+  ins.forEach(function (p) { p.onmidimessage = onMsg; });
+  $('ins').textContent = 'IN: ' + (ins.map(function (p) { return p.name; }).join(', ') || '(none)');
+  outs = portsOf(access.outputs);
+  var sel = $('port'), was = sel.value;
+  sel.innerHTML = '';
+  outs.forEach(function (p, i) { var o = document.createElement('option'); o.value = i; o.textContent = p.name; sel.appendChild(o); });
+  if (was && was < outs.length) sel.value = was;
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  var m = mode; mode = null;
+  if (m === 'clock') reportClock();
+  if (m === 'trip') reportTrip();
+  if (m === 'keys') log('keys: timeStamp lag of all messages: ' + stats(stampD));
+}
+function reportClock() {
+  var t = clockT;
+  log('CLOCK: ' + t.length + ' ticks');
+  if (t.length < 20) { log('  too few: is the host sending MIDI clock here, transport running?'); return; }
+  var gaps = [];
+  for (var i = 1; i < t.length; i++) gaps.push(t[i] - t[i - 1]);
+  var together = gaps.filter(function (g) { return g < 2; }).length;
+  // Least-squares line through (i, t[i]): the steady clock; the residuals are how late / early each tick came.
+  var n = t.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (i = 0; i < n; i++) { sx += i; sy += t[i]; sxx += i * i; sxy += i * t[i]; }
+  var b = (n * sxy - sx * sy) / (n * sxx - sx * sx), a = (sy - b * sx) / n;
+  var res = t.map(function (y, k) { return y - (a + b * k); });
+  var lo = Math.min.apply(null, res);
+  var late = res.map(function (r) { return r - lo; });
+  log('  tick every ' + b.toFixed(2) + ' ms (' + (2500 / b).toFixed(1) + ' BPM)');
+  log('  gaps between arrivals: ' + stats(gaps));
+  log('  arrived within 2 ms of the previous tick (bunched): ' + together + ' of ' + gaps.length);
+  log('  lateness vs the steady clock (0 = the earliest tick): ' + stats(late));
+  log('  timeStamp lag: ' + stats(stampD));
+}
+function reportTrip() {
+  var lost = Object.keys(trip.sent).length;
+  log('ROUND TRIP (send without timestamp -> back in): ' + stats(trip.got) + (lost ? '   lost ' + lost : ''));
+  if (!trip.got.length) log('  nothing came back: route this output to this page\'s input');
+  log('  timeStamp lag: ' + stats(stampD));
+}
+function begin(m) {
+  stop();
+  mode = m; stampD = [];
+  env();
+  if (m === 'clock') {
+    clockT = [];
+    log('CLOCK: listening 20 s...');
+    var until = performance.now() + 20000;
+    timer = setInterval(function () { if (performance.now() > until) stop(); }, 250);
+  } else if (m === 'trip') {
+    var out = outs[$('port').value];
+    if (!out) { log('no output'); mode = null; return; }
+    trip = { sent: {}, got: [], id: 0 };
+    log('ROUND TRIP: 60 pings on ' + out.name + '...');
+    var count = 0;
+    var ping = function () {
+      if (mode !== 'trip') return;
+      if (count >= 60) { setTimeout(function () { if (mode === 'trip') stop(); }, 1500); return; }
+      var v = trip.id = (trip.id + 1) % 128;
+      trip.sent[v] = performance.now();
+      try { out.send([0xBF, 3, v]); } catch (e) { log('send failed: ' + e); }
+      count++;
+      setTimeout(ping, 250 + Math.random() * 150);      // random spacing: every phase of a bridge's cycle
+    };
+    ping();
+  } else log('KEYS: play; STOP for the summary.');
+}
+
+$('clock').addEventListener('click', function () { begin('clock'); });
+$('trip').addEventListener('click', function () { begin('trip'); });
+$('keys').addEventListener('click', function () { begin('keys'); });
+$('stop').addEventListener('click', stop);
+$('clear').addEventListener('click', function () { $('log').textContent = ''; });
+
+if (!navigator.requestMIDIAccess) log('No Web MIDI here.');
+else navigator.requestMIDIAccess({ sysex: false }).then(function (a) {
+  access = a; listen();
+  a.onstatechange = listen;
+}, function (e) { log('MIDI refused: ' + e); });
+</script>
+</body>
+</html>
