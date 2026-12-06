@@ -30,8 +30,10 @@
   button.on { background: #e3c14a; color: #1a1b1f; border-color: #e3c14a; }
   #status { line-height: 1.5; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; }
-  #table { font: 14px ui-monospace, Menlo, monospace; white-space: pre; overflow: hidden; }
+  #table { font: min(14px, 3.6vw) ui-monospace, Menlo, monospace; white-space: pre; overflow: hidden; }
   #table .bad { color: #e0514a; font-weight: 700; }
+  #notes { font-size: 14px; line-height: 1.4; color: #bbb; overflow-wrap: anywhere; }
+  #notes b { color: #e8e8e8; }
   #log { flex: 1; overflow: hidden; font: 14px ui-monospace, Menlo, monospace; color: #bbb; white-space: pre-wrap; }
 </style>
 </head>
@@ -42,6 +44,7 @@
 <div><button id="go" type="button">START</button></div>
 <div id="status">Loop the output back to an input (in AUM: route this app's MIDI output to its own input), pick both, then START. About 45 s.</div>
 <div id="table"></div>
+<div id="notes"></div>
 <div id="log"></div>
 <script>
 'use strict';
@@ -86,27 +89,27 @@ function heard(e) {
   if (d[1] === 20 && p.a == null) { p.a = t; p.aSeq = ++seq; }
   else if (d[1] === 21 && p.b == null) { p.b = t; p.bSeq = ++seq; }
 }
-function fmt(x) { return x == null ? '-' : x.toFixed(1); }
 function stats(xs) {
   if (!xs.length) return '-';
   var s = xs.slice().sort(function (a, b) { return a - b; });
-  return fmt(s[s.length >> 1]) + ' / ' + fmt(s[s.length - 1]);
+  return Math.round(s[s.length >> 1]) + '/' + Math.round(s[s.length - 1]);
 }
 function pad(x, n) { x = String(x); while (x.length < n) x = ' ' + x; return x; }
 function table() {
-  var el = document.getElementById('table');
-  if (!got) { el.textContent = ''; return; }
-  var rows = ['lead ms | back | B before A | A late, med / max | B late, med / max'], total = 0, swaps = 0;
+  var el = document.getElementById('table'), notes = document.getElementById('notes');
+  if (!got) { el.textContent = ''; notes.textContent = ''; return; }
+  var rows = ['lead | back | B&lt;A | A late | B late'], total = 0, swaps = 0;
   LEADS.forEach(function (lead) {
     var ps = Object.keys(got).map(function (k) { return got[k]; }).filter(function (p) { return p.lead === lead && p.a != null && p.b != null; });
     var sw = ps.filter(function (p) { return p.bSeq < p.aSeq; }).length;
     total += ps.length; swaps += sw;
-    rows.push(pad(lead, 7) + ' | ' + pad(ps.length, 4) + ' | ' + (sw ? '<span class="bad">' : '') + pad(sw, 10) + (sw ? '</span>' : '') +
-      ' | ' + pad(stats(ps.map(function (p) { return p.a - p.T; })), 17) + ' | ' + pad(stats(ps.map(function (p) { return p.b - (p.T + 1); })), 17));
+    rows.push(pad(lead, 4) + ' | ' + pad(ps.length, 4) + ' | ' + (sw ? '<span class="bad">' : '') + pad(sw, 4) + (sw ? '</span>' : '') +
+      ' | ' + pad(stats(ps.map(function (p) { return p.a - p.T; })), 6) + ' | ' + pad(stats(ps.map(function (p) { return p.b - (p.T + 1); })), 6));
   });
-  rows.push('', 'B is timed 1 ms after A, so it should never come back first. ' + swaps + ' of ' + total + ' did.',
-    'Late: ms from each message\'s timestamp to the page handling it back.', navigator.userAgent);
   el.innerHTML = rows.join('\n');
+  notes.innerHTML = '<b>' + swaps + ' of ' + total + ' pairs came back in the wrong order.</b> B is timed 1 ms after A, so it ' +
+    'should never come back first (B&lt;A). lead: ms between sending A and its timestamp. back: pairs read back. ' +
+    'Late: ms from each message\'s timestamp to the page handling it back, median/max.<br>' + navigator.userAgent;
 }
 if (navigator.requestMIDIAccess) {
   navigator.requestMIDIAccess().then(function (access) {
