@@ -122,10 +122,25 @@ function showDiag() {
     line('offs w/o on', c.offNoOn, c.offNoOn) + ' · ' + line('ons while on', c.onOn, c.onOn) + '\n' +
     line('packed', c.packed, c.packed) + ' · ' + line('no status', c.noStatus, c.noStatus) + ' · held: ' + h +
     (odd.length ? '\nodd events: ' + odd.join(' | ') : '') + (lastRaw ? '\nlast event: ' + lastRaw : '') +
+    '\n' + timerLine() +
     (errors.length ? '\n<span class="bad">errors: ' + errors.join(' | ') + '</span>' : '');
 }
 var LEN = { 0x80: 3, 0x90: 3, 0xa0: 3, 0xb0: 3, 0xc0: 2, 0xd0: 2, 0xe0: 3 };
 var running = 0, lastRaw = '', errors = [];
+// Timer check: the arranger's chord detector reads a chord with setTimeout(…, 10) after the last key. On each note-on
+// this starts the same 10 ms timer and records how long it really took. If the plugin slows timers, it shows here.
+var waits = [];
+function timerCheck() {
+  var t0 = performance.now();
+  setTimeout(function () { waits.push(performance.now() - t0); if (waits.length > 50) waits.shift(); showDiag(); }, 10);
+}
+function timerLine() {
+  var vis = 'page ' + document.visibilityState;
+  if (!waits.length) return vis + ' · 10 ms timer: play a note';
+  var w = waits.slice().sort(function (a, b) { return a - b; }), r = function (x) { return Math.round(x); };
+  return vis + ' · 10 ms timer took: last ' + r(waits[waits.length - 1]) + ', median ' + r(w[w.length >> 1]) +
+    ', max ' + r(w[w.length - 1]) + ' ms (' + w.length + ' notes)';
+}
 // The event's bytes as a plain array, whatever shape the browser gives (Uint8Array, Array, an object with numbered
 // keys and no length, an ArrayBuffer). lastRaw says which shape it was, for the screen.
 function bytes(x) {
@@ -157,7 +172,7 @@ function parse(e) {
     i += len; n++;
     var s = st & 0xf0;
     if (s === 0x90 && v > 0) {
-      c.ons++; if (held[a]) c.onOn++; held[a] = 1;
+      c.ons++; if (held[a]) c.onOn++; held[a] = 1; timerCheck();
       on(a, v); lastNote = 'MIDI note ' + a + ', ch ' + ((st & 15) + 1); show();
     } else if (s === 0x80 || s === 0x90) {
       c.offs++; if (!held[a]) c.offNoOn++; delete held[a];
@@ -170,10 +185,11 @@ function parse(e) {
 document.getElementById('alloff').addEventListener('click', function () {
   Object.keys(voices).forEach(function (k) { off(+k); });
   Object.keys(keys).forEach(function (k) { keys[k].classList.remove('on'); });
-  held = {}; reset(); showDiag();
+  held = {}; waits = []; reset(); showDiag();
 });
 // Any error on the page, shown on it (MIDIWeb has no console to look at).
 window.onerror = function (msg, src, line) { errors.push(msg + ' (line ' + line + ')'); if (errors.length > 3) errors.shift(); showDiag(); };
+document.addEventListener('visibilitychange', function () { showDiag(); });
 showDiag();
 function attach(access) {
   var it = access.inputs.values(), r; inputs = 0;
