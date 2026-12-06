@@ -2,7 +2,9 @@
 <!-- Timestamp order test (2026-12-06): does a browser's MIDI send keep timestamp order? Pairs of channel-16 controller
      messages go to one output: A sent `lead` ms ahead, timed T; B sent ~15 ms before T, timed T + 1. Kept in order, A
      always comes out first. Untimed markers sent along (M with A, N with B) let a listener measure how late A and B
-     came out. Read on the Mac by arranger/dev/ts-order.js. Published at https://pianosnake.com/tests/timestamp-order.html
+     came out. The page reads them back itself on an input (a loop: in AUM, MIDIWeb's output routed to its own input,
+     or a cable from an interface's MIDI out to its MIDI in) and shows the table; or a listener on another machine
+     reads them (arranger/dev/ts-order.js on the Mac). Published at https://pianosnake.com/tests/timestamp-order.html
      (temporary, linked from nowhere; to be taken down).
      Messages, all on channel 16 (0xBF):
        CC 22 = lead / 5     a group starts (lead 25, 50, 100, 200, 500 ms)
@@ -27,14 +29,19 @@
     border: 1px solid #444; border-radius: 8px; padding: 10px 14px; }
   button.on { background: #e3c14a; color: #1a1b1f; border-color: #e3c14a; }
   #status { line-height: 1.5; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  #table { font: 14px ui-monospace, Menlo, monospace; white-space: pre; overflow: hidden; }
+  #table .bad { color: #e0514a; font-weight: 700; }
   #log { flex: 1; overflow: hidden; font: 14px ui-monospace, Menlo, monospace; color: #bbb; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <h1>Timestamp order test</h1>
-<div><select id="out"><option value="">Choose the output…</option></select></div>
+<div class="row"><select id="out"><option value="">Send to…</option></select>
+<select id="in"><option value="">Read back from…</option></select></div>
 <div><button id="go" type="button">START</button></div>
-<div id="status">Pick the output that reaches the Mac, start the listener there, then START. About 45 s.</div>
+<div id="status">Loop the output back to an input (in AUM: route this app's MIDI output to its own input), pick both, then START. About 45 s.</div>
+<div id="table"></div>
 <div id="log"></div>
 <script>
 'use strict';
@@ -45,16 +52,61 @@ var outs = [], running = false, timers = [];
 var lines = [];
 function log(s) { lines.push(s); if (lines.length > 14) lines.shift(); logEl.textContent = lines.join('\n'); }
 
-function fill(access) {
-  var it = access.outputs.values(), r, keep = outSel.value ? outs[+outSel.value - 1] : null;
-  outs = [];
-  while (outSel.options.length > 1) outSel.remove(1);
+// Port menus: walked with next() (some iOS Web MIDI apps' maps have no forEach / for..of).
+var inSel = document.getElementById('in'), ins = [];
+function menu(sel, map, list) {
+  var it = map.values(), r, keep = sel.value ? list[+sel.value - 1] : null, out = [];
+  while (sel.options.length > 1) sel.remove(1);
   for (r = it.next(); !r.done; r = it.next()) {
-    outs.push(r.value);
-    var o = document.createElement('option'); o.value = String(outs.length); o.textContent = r.value.name;
-    outSel.appendChild(o);
-    if (r.value === keep) outSel.value = o.value;
+    out.push(r.value);
+    var o = document.createElement('option'); o.value = String(out.length); o.textContent = r.value.name;
+    sel.appendChild(o);
+    if (r.value === keep) sel.value = o.value;
   }
+  return out;
+}
+function fill(access) {
+  outs = menu(outSel, access.outputs, outs);
+  ins = menu(inSel, access.inputs, ins);
+  listen();
+}
+// Reading back: only the chosen input. Order: the order the events arrive in (a counter). Times: the page's clock
+// when the event is handled, not the event's timeStamp: Chrome stamps a looped-back message with the time it was
+// scheduled for, which would hide a swap.
+var got = null, seq = 0;       // this run: { id: { lead, T, a, b, aSeq, bSeq } }
+function listen() {
+  ins.forEach(function (p, k) { p.onmidimessage = inSel.value && +inSel.value === k + 1 ? heard : null; });
+}
+inSel.addEventListener('change', listen);
+function heard(e) {
+  var d = e.data, t = performance.now();
+  if (!got || !d || d[0] !== 0xBF) return;
+  var p = got[d[2]];
+  if (!p) return;
+  if (d[1] === 20 && p.a == null) { p.a = t; p.aSeq = ++seq; }
+  else if (d[1] === 21 && p.b == null) { p.b = t; p.bSeq = ++seq; }
+}
+function fmt(x) { return x == null ? '-' : x.toFixed(1); }
+function stats(xs) {
+  if (!xs.length) return '-';
+  var s = xs.slice().sort(function (a, b) { return a - b; });
+  return fmt(s[s.length >> 1]) + ' / ' + fmt(s[s.length - 1]);
+}
+function pad(x, n) { x = String(x); while (x.length < n) x = ' ' + x; return x; }
+function table() {
+  var el = document.getElementById('table');
+  if (!got) { el.textContent = ''; return; }
+  var rows = ['lead ms | back | B before A | A late, med / max | B late, med / max'], total = 0, swaps = 0;
+  LEADS.forEach(function (lead) {
+    var ps = Object.keys(got).map(function (k) { return got[k]; }).filter(function (p) { return p.lead === lead && p.a != null && p.b != null; });
+    var sw = ps.filter(function (p) { return p.bSeq < p.aSeq; }).length;
+    total += ps.length; swaps += sw;
+    rows.push(pad(lead, 7) + ' | ' + pad(ps.length, 4) + ' | ' + (sw ? '<span class="bad">' : '') + pad(sw, 10) + (sw ? '</span>' : '') +
+      ' | ' + pad(stats(ps.map(function (p) { return p.a - p.T; })), 17) + ' | ' + pad(stats(ps.map(function (p) { return p.b - (p.T + 1); })), 17));
+  });
+  rows.push('', 'B is timed 1 ms after A, so it should never come back first. ' + swaps + ' of ' + total + ' did.',
+    'Late: ms from each message\'s timestamp to the page handling it back.', navigator.userAgent);
+  el.innerHTML = rows.join('\n');
 }
 if (navigator.requestMIDIAccess) {
   navigator.requestMIDIAccess().then(function (access) {
@@ -72,6 +124,7 @@ function stop(msg) {
 // One pair: M and A now (A timed T = now + lead); N and B ~15 ms before T (B timed T + 1).
 function pair(port, id, lead, late) {
   var sA = performance.now(), T = sA + lead;
+  if (got) got[id] = { lead: lead, T: T };
   port.send([0xBF, 23, id]);
   port.send([0xBF, 20, id], T);
   later(function () {
@@ -88,6 +141,7 @@ go.addEventListener('click', function () {
   if (!port) { statusEl.textContent = 'Choose the output first.'; return; }
   running = true; go.textContent = 'STOP'; go.classList.add('on');
   lines = []; log('output: ' + port.name);
+  got = inSel.value ? {} : null; table();
   var t = 0, id = 0;
   LEADS.forEach(function (lead) {
     var gap = Math.max(300, lead + 150), late = [];
@@ -103,7 +157,11 @@ go.addEventListener('click', function () {
     }, t);
     t += 200;
   });
-  later(function () { port.send([0xBF, 25, 0]); stop('Done. Read the result on the Mac.'); }, t + 600);
+  later(function () {
+    port.send([0xBF, 25, 0]);
+    table();
+    stop(got ? 'Done.' : 'Done. No input chosen: read the result on the listening machine.');
+  }, t + 600);
 });
 </script>
 </body>
