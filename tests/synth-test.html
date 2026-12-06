@@ -121,12 +121,28 @@ function showDiag() {
   diag.innerHTML = 'events ' + c.events + ' · ons ' + c.ons + ' · offs ' + c.offs + ' · ' +
     line('offs w/o on', c.offNoOn, c.offNoOn) + ' · ' + line('ons while on', c.onOn, c.onOn) + '\n' +
     line('packed', c.packed, c.packed) + ' · ' + line('no status', c.noStatus, c.noStatus) + ' · held: ' + h +
-    (odd.length ? '\nodd events: ' + odd.join(' | ') : '');
+    (odd.length ? '\nodd events: ' + odd.join(' | ') : '') + (lastRaw ? '\nlast event: ' + lastRaw : '') +
+    (errors.length ? '\n<span class="bad">errors: ' + errors.join(' | ') + '</span>' : '');
 }
 var LEN = { 0x80: 3, 0x90: 3, 0xa0: 3, 0xb0: 3, 0xc0: 2, 0xd0: 2, 0xe0: 3 };
-var running = 0;
+var running = 0, lastRaw = '', errors = [];
+// The event's bytes as a plain array, whatever shape the browser gives (Uint8Array, Array, an object with numbered
+// keys and no length, an ArrayBuffer). lastRaw says which shape it was, for the screen.
+function bytes(x) {
+  if (x == null) return [];
+  if (typeof ArrayBuffer !== 'undefined' && x instanceof ArrayBuffer) x = new Uint8Array(x);
+  var n = typeof x.length === 'number' ? x.length : Object.keys(x).length, out = [];
+  for (var i = 0; i < n; i++) out.push(+x[i]);
+  return out;
+}
+function kind(x) { return x == null ? String(x) : (x.constructor && x.constructor.name) || typeof x; }
 function midi(e) {
-  var d = e.data, n = 0, i = 0;
+  try { parse(e); } catch (err) { errors.push(String(err && err.message || err)); if (errors.length > 3) errors.shift(); }
+  showDiag();
+}
+function parse(e) {
+  var d = bytes(e.data), n = 0, i = 0;
+  lastRaw = kind(e.data) + ', length ' + (e.data && e.data.length) + ': ' + hex(d);
   c.events++;
   if (d.length && d[0] < 0x80) c.noStatus++;
   while (i < d.length) {
@@ -150,13 +166,14 @@ function midi(e) {
   }
   if (n > 1) c.packed++;
   if (n !== 1 || (d.length && d[0] < 0x80)) { odd.push(hex(d)); if (odd.length > 4) odd.shift(); }
-  showDiag();
 }
 document.getElementById('alloff').addEventListener('click', function () {
   Object.keys(voices).forEach(function (k) { off(+k); });
   Object.keys(keys).forEach(function (k) { keys[k].classList.remove('on'); });
   held = {}; reset(); showDiag();
 });
+// Any error on the page, shown on it (MIDIWeb has no console to look at).
+window.onerror = function (msg, src, line) { errors.push(msg + ' (line ' + line + ')'); if (errors.length > 3) errors.shift(); showDiag(); };
 showDiag();
 function attach(access) {
   var it = access.inputs.values(), r; inputs = 0;
