@@ -30,6 +30,7 @@
   button.on { background: #e3c14a; color: #1a1b1f; border-color: #e3c14a; }
   #status { line-height: 1.5; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  #heard { font-size: 14px; color: #bbb; }
   #table { font: min(14px, 3.6vw) ui-monospace, Menlo, monospace; white-space: pre; overflow: hidden; }
   #table .bad { color: #e0514a; font-weight: 700; }
   #notes { font-size: 14px; line-height: 1.4; color: #bbb; overflow-wrap: anywhere; }
@@ -44,6 +45,7 @@
 <select id="in"><option value="">Read back from…</option></select></div>
 <div><button id="go" type="button">START</button></div>
 <div id="status">Loop the output back to an input (in AUM: route this app's MIDI output to its own input), pick both, then START. About 45 s.</div>
+<div id="heard">Read back: nothing yet.</div>
 <div id="table"></div>
 <div id="notes"></div>
 <div id="log"></div>
@@ -82,8 +84,15 @@ function listen() {
   ins.forEach(function (p, k) { p.onmidimessage = inSel.value && +inSel.value === k + 1 ? heard : null; });
 }
 inSel.addEventListener('change', listen);
+// Everything that arrives on the chosen input is counted and its last bytes shown, ours or not: if the loop changes
+// the messages (a route set to another channel), it shows.
+var heardN = 0, heardEl = document.getElementById('heard');
+function hex(d) { var o = []; for (var i = 0; i < d.length; i++) o.push((d[i] < 16 ? '0' : '') + d[i].toString(16)); return o.join(' '); }
 function heard(e) {
   var d = e.data, t = performance.now();
+  heardN++;
+  heardEl.textContent = 'Read back: ' + heardN + ' message' + (heardN === 1 ? '' : 's') + ', last: ' + (d ? hex(d) : '?') +
+    ' (ours are bf 14 / bf 15 …)';
   if (!got || !d || d[0] !== 0xBF) return;
   var p = got[d[2]];
   if (!p) return;
@@ -148,6 +157,8 @@ go.addEventListener('click', function () {
   running = true; go.textContent = 'STOP'; go.classList.add('on');
   lines = []; log('output: ' + port.name);
   got = inSel.value ? {} : null; table();
+  heardN = 0; heardEl.textContent = inSel.value ? 'Read back: nothing yet.' : 'Read back: no input chosen.';
+  listen();
   var t = 0, id = 0;
   LEADS.forEach(function (lead) {
     var gap = Math.max(300, lead + 150), late = [];
