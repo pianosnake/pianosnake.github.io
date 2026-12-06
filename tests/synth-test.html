@@ -36,7 +36,7 @@
 <script>
 'use strict';
 var ctx = null, voices = {}, inputs = 0, lastNote = '';
-var status = document.getElementById('status'), kb = document.getElementById('kb');
+var statusEl = document.getElementById('status'), kb = document.getElementById('kb');
 
 // Keyboard: C to C, 13 keys. MIDI notes of any octave light the key with the same name.
 var WHITE = [0, 2, 4, 5, 7, 9, 11, 12], BLACK = { 1: 0, 3: 1, 6: 3, 8: 4, 10: 5 }, keys = {};
@@ -57,7 +57,7 @@ function show() {
   var a = !ctx || ctx.state !== 'running' ? 'Sound starts on your first click or tap.' :
     'Sound on' + (ctx.baseLatency ? ', base latency ' + Math.round(ctx.baseLatency * 1000) + ' ms' : '') +
     (ctx.outputLatency ? ', output ' + Math.round(ctx.outputLatency * 1000) + ' ms' : '') + '.';
-  status.innerHTML = top + '<small>' + a + ' MIDI inputs: ' + inputs + ', any channel.</small>';
+  statusEl.innerHTML = top + '<small>' + a + ' MIDI inputs: ' + inputs + ', any channel.</small>';
 }
 
 // Web audio may only start inside a click or tap. Called from every kind of press event, since browsers differ on
@@ -166,7 +166,7 @@ function attach(access) {
 if (navigator.requestMIDIAccess) {
   navigator.requestMIDIAccess().then(function (access) {
     attach(access); access.onstatechange = function () { attach(access); };
-  }, function (err) { status.textContent = 'No MIDI: ' + err; });
+  }, function (err) { statusEl.textContent = 'No MIDI: ' + err; });
 } else show();
 show();
 </script>
