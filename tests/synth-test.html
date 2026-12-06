@@ -20,6 +20,10 @@
   #diag .bad { color: #e0514a; }
   #alloff { margin: 0 14px 8px; align-self: flex-start; font: 700 15px -apple-system, system-ui, sans-serif; color: #e8e8e8;
     background: #2a2d33; border: 1px solid #444; border-radius: 8px; padding: 8px 14px; }
+  #row { display: flex; gap: 8px; margin: 0 14px 8px; align-items: center; }
+  #row #alloff { margin: 0; }
+  #echo { font: 15px -apple-system, system-ui, sans-serif; color: #e8e8e8; background: #2a2d33; border: 1px solid #444;
+    border-radius: 8px; padding: 8px; max-width: 60%; }
   #kb { position: relative; flex: 1; margin: 0 8px 8px; }
   .k { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 8px 8px; }
   .w { height: 100%; background: #eee; border: 1px solid #16181c; }
@@ -31,7 +35,8 @@
 <body>
 <div id="status">Click or tap a key to play · Awaiting MIDI input</div>
 <div id="diag"></div>
-<button id="alloff">ALL OFF / RESET COUNTS</button>
+<div id="row"><button id="alloff">ALL OFF / RESET COUNTS</button>
+<select id="echo"><option value="">ECHO off</option></select></div>
 <div id="kb"></div>
 <script>
 'use strict';
@@ -173,9 +178,9 @@ function parse(e) {
     var s = st & 0xf0;
     if (s === 0x90 && v > 0) {
       c.ons++; if (held[a]) c.onOn++; held[a] = 1; timerCheck();
-      on(a, v); lastNote = 'MIDI note ' + a + ', ch ' + ((st & 15) + 1); show();
+      echo(st, 0x90, a, v); on(a, v); lastNote = 'MIDI note ' + a + ', ch ' + ((st & 15) + 1); show();
     } else if (s === 0x80 || s === 0x90) {
-      c.offs++; if (!held[a]) c.offNoOn++; delete held[a];
+      c.offs++; if (!held[a]) c.offNoOn++; delete held[a]; echo(st, 0x80, a, 0);
       off(a);
     }
   }
@@ -191,9 +196,25 @@ document.getElementById('alloff').addEventListener('click', function () {
 window.onerror = function (msg, src, line) { errors.push(msg + ' (line ' + line + ')'); if (errors.length > 3) errors.shift(); showDiag(); };
 document.addEventListener('visibilitychange', function () { showDiag(); });
 showDiag();
+// ECHO: every note-on / note-off received goes straight back out on the chosen output, on channel 16 (so the Mac
+// tells it from the note played: arranger/dev/midi-delay.js echo).
+var echoSel = document.getElementById('echo'), outs = [];
+function echo(st, s, a, v) {
+  var o = outs[+echoSel.value - 1]; if (!o || (st & 15) === 15) return;   // never its own channel 16 (no loop)
+  try { o.send([s === 0x90 ? 0x9f : 0x8f, a, v]); } catch (err) { /* port gone */ }
+}
 function attach(access) {
   var it = access.inputs.values(), r; inputs = 0;
   for (r = it.next(); !r.done; r = it.next()) { r.value.onmidimessage = midi; inputs++; }
+  var keep = echoSel.value ? outs[+echoSel.value - 1] : null; outs = [];
+  while (echoSel.options.length > 1) echoSel.remove(1);
+  it = access.outputs.values();
+  for (r = it.next(); !r.done; r = it.next()) {
+    outs.push(r.value);
+    var op = document.createElement('option'); op.value = String(outs.length); op.textContent = 'ECHO to ' + r.value.name;
+    echoSel.appendChild(op);
+    if (r.value === keep) echoSel.value = op.value;
+  }
   show();
 }
 if (navigator.requestMIDIAccess) {
