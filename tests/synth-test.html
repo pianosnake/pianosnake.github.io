@@ -14,7 +14,8 @@
     background: #16181c; color: #e8e8e8; font: 16px -apple-system, system-ui, sans-serif;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #status { padding: 10px 14px; line-height: 1.5; }
-  #status b { color: #e3c14a; }
+  #status { font-size: 20px; }
+  #status small { display: block; font-size: 14px; color: #999; }
   #kb { position: relative; flex: 1; margin: 0 8px 8px; }
   .k { position: absolute; top: 0; box-sizing: border-box; border-radius: 0 0 8px 8px; }
   .w { height: 100%; background: #eee; border: 1px solid #16181c; }
@@ -24,7 +25,7 @@
 </style>
 </head>
 <body>
-<div id="status">Starting…</div>
+<div id="status">Click or tap a key to play · Awaiting MIDI input</div>
 <div id="kb"></div>
 <script>
 'use strict';
@@ -46,22 +47,29 @@ Object.keys(BLACK).forEach(function (n) {
 function keyOf(note) { return keys[note === 72 ? 12 : (note % 12)]; }
 
 function show() {
-  var a = !ctx ? 'Tap the keyboard to start the sound.' : ctx.state !== 'running' ? 'Sound ' + ctx.state + ': tap the keyboard.' :
+  var top = lastNote || ('Click or tap a key to play · ' + (inputs ? 'Awaiting MIDI input' : 'No MIDI inputs'));
+  var a = !ctx || ctx.state !== 'running' ? 'Sound starts on your first click or tap.' :
     'Sound on' + (ctx.baseLatency ? ', base latency ' + Math.round(ctx.baseLatency * 1000) + ' ms' : '') +
     (ctx.outputLatency ? ', output ' + Math.round(ctx.outputLatency * 1000) + ' ms' : '') + '.';
-  status.innerHTML = '<b>' + a + '</b><br>MIDI inputs: ' + inputs + ' (all listened to, any channel). ' + lastNote;
+  status.innerHTML = top + '<small>' + a + ' MIDI inputs: ' + inputs + ', any channel.</small>';
 }
 
+// Web audio may only start inside a click or tap. Called from every kind of press event, since browsers differ on
+// which one counts (iOS: touchend / click; desktop: pointerdown / mousedown). A silent buffer unlocks iOS.
 function audio() {
-  if (!ctx) { var C = window.AudioContext || window.webkitAudioContext; ctx = new C(); ctx.onstatechange = show; }
+  if (!ctx) {
+    var C = window.AudioContext || window.webkitAudioContext; ctx = new C(); ctx.onstatechange = show;
+    var b = ctx.createBufferSource(); b.buffer = ctx.createBuffer(1, 1, 22050); b.connect(ctx.destination); b.start(0);
+  }
   if (ctx.state !== 'running') ctx.resume();
   show();
 }
+['pointerdown', 'mousedown', 'touchend', 'click', 'keydown'].forEach(function (t) { document.addEventListener(t, audio, true); });
 
 function on(note, vel) {
   off(note);
   var el = keyOf(note); if (el) el.classList.add('on');
-  if (!ctx || ctx.state !== 'running') return;
+  if (!ctx) return;
   var t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
   o.type = 'triangle'; o.frequency.value = 440 * Math.pow(2, (note - 69) / 12);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.25 * (vel / 127), t + 0.003);
@@ -80,18 +88,17 @@ function off(note) {
 // Taps: a pointer plays the key under it (C4..C5).
 var down = {};
 kb.addEventListener('pointerdown', function (e) {
-  e.preventDefault(); audio();
+  e.preventDefault();
   var n = e.target.dataset && e.target.dataset.n; if (n == null) return;
   down[e.pointerId] = 60 + (+n); on(60 + (+n), 100);
 });
 function up(e) { if (down[e.pointerId] != null) { off(down[e.pointerId]); delete down[e.pointerId]; } }
 kb.addEventListener('pointerup', up); kb.addEventListener('pointercancel', up);
-document.addEventListener('touchstart', function () { audio(); }, { passive: true });
 
 // MIDI: every input. Port maps walked with next() (some iOS Web MIDI apps lack forEach / for..of).
 function midi(e) {
   var d = e.data, s = d[0] & 0xf0;
-  if (s === 0x90 && d[2] > 0) { on(d[1], d[2]); lastNote = 'Last: note ' + d[1] + ' ch ' + ((d[0] & 15) + 1) + '.'; show(); }
+  if (s === 0x90 && d[2] > 0) { on(d[1], d[2]); lastNote = 'MIDI note ' + d[1] + ', ch ' + ((d[0] & 15) + 1); show(); }
   else if (s === 0x80 || (s === 0x90 && d[2] === 0)) off(d[1]);
 }
 function attach(access) {
