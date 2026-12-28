@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>pianosnake</title>
   <meta name="description" content="pianosnake: musician and software developer living in Denver, CO.">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <header>
     <h1><img src="images/pianosnake.png" alt="pianosnake" width="900" height="142"></h1>
     <p>Page of Florin Alexandrescu, software developer and musician living in Denver, CO</p>
+    <a class="contact" id="contact-open" href="https://docs.google.com/forms/d/e/1FAIpQLSeKhTvNqhZsmS2NOnS3Zfy4BvlwBSW5tKpWh-i_NlGHg7vIqQ/viewform" target="_blank" rel="noopener">Contact</a>
   </header>
 
   <h2 class="section">Software after AI</h2>
@@ -138,5 +139,32 @@
     </article>
   </section>
 
+  <dialog id="contact" aria-label="Contact form">
+    <div class="bar"><strong>Contact</strong><button type="button" id="contact-close" aria-label="Close">&times;</button></div>
+    <iframe title="Contact form" data-src="https://docs.google.com/forms/d/e/1FAIpQLSeKhTvNqhZsmS2NOnS3Zfy4BvlwBSW5tKpWh-i_NlGHg7vIqQ/viewform?embedded=true"></iframe>
+  </dialog>
+  <script>
+    // The Contact link opens the form in a panel from the left. Without this script it opens in a new tab.
+    const panel = document.getElementById('contact'), frame = panel.querySelector('iframe');
+    let closing;
+    document.getElementById('contact-open').addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || !panel.showModal) return;
+      e.preventDefault();
+      clearTimeout(closing);
+      if (!frame.src) frame.src = frame.dataset.src;   // nothing is loaded from Google until the first click
+      if (!panel.open) panel.showModal();
+      panel.offsetWidth;                               // start the slide from off-screen
+      panel.classList.add('in');
+    });
+    function closePanel() {
+      panel.classList.remove('in');
+      clearTimeout(closing);
+      closing = setTimeout(() => panel.close(), 300);  // as long as the slide in style.css
+    }
+    document.getElementById('contact-close').addEventListener('click', closePanel);
+    panel.addEventListener('cancel', (e) => { e.preventDefault(); closePanel(); });   // Esc
+    panel.addEventListener('click', (e) => { if (e.target === panel) closePanel(); }); // outside the panel
+    panel.addEventListener('close', () => panel.classList.remove('in'));
+  </script>
 </body>
 </html>

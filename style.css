@@ -20,6 +20,28 @@ header { max-width: 1100px; margin: 0 auto; padding: 48px 24px 8px; }
 h1 { margin: 0 0 14px; line-height: 0; }
 h1 img { display: block; width: 420px; max-width: 100%; height: auto; }   /* the PIANOSNAKE part of the arranger logo */
 header p { margin: 0; max-width: 720px; color: var(--dim); font-size: 18px; }
+.contact {
+  display: inline-block; margin-top: 16px; padding: 7px 16px; border-radius: 8px; background: var(--accent); color: #16171b;
+  text-decoration: none; font-size: 15px; font-weight: 600;
+}
+.contact:hover { filter: brightness(1.1); }
+
+/* The contact form, sliding in from the left */
+#contact {
+  position: fixed; inset: 0 auto 0 0; width: min(680px, 100%); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0;
+  border: 0; background: #f0eeea; color: var(--text); overflow: hidden; transform: translateX(-100%); transition: transform .3s ease;
+}
+#contact[open] { display: flex; flex-direction: column; }
+#contact.in { transform: none; }
+#contact::backdrop { background: #000; opacity: 0; transition: opacity .3s; }
+#contact.in::backdrop { opacity: .6; }
+#contact .bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 20px; background: var(--tile); font-size: 18px; }
+#contact .bar button { width: 44px; height: 44px; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 30px; line-height: 1; cursor: pointer; }
+#contact .bar button:hover { color: var(--accent); }
+#contact iframe { flex: 1; width: 100%; border: 0; }
+html:has(#contact[open]) { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { #contact, #contact::backdrop { transition: none; } }
+
 h2.section {
   max-width: 1100px; margin: 0 auto; padding: 36px 24px 0; font-size: 14px; font-weight: 700; letter-spacing: 1.5px;
   text-transform: uppercase; color: var(--accent);
